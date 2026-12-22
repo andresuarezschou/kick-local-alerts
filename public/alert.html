@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+
+    #alert-box {
+      position: fixed;
+      top: 40px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: rgba(15, 17, 21, 0.92);
+      border: 2px solid #53fc18; /* Kick green */
+      border-radius: 10px;
+      padding: 16px 28px;
+      color: #fff;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    #alert-box.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .label {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #53fc18;
+      margin-bottom: 4px;
+    }
+
+    .username {
+      font-size: 26px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div id="alert-box">
+    <div class="label">New Follower</div>
+    <div class="username" id="alert-user"></div>
+  </div>
+
+  <script>
+    const box = document.getElementById('alert-box');
+    const userEl = document.getElementById('alert-user');
+    const queue = [];
+    let isShowing = false;
+
+    const alertSound = new Audio('/follows.mp3');
+    alertSound.preload = 'auto';
+    alertSound.volume = 0.6; // 0.0 (mute) to 1.0 (full volume)
+
+    function playAlertSound() {
+      alertSound.currentTime = 0; // Reset so rapid follows replay cleanly
+      alertSound.play().catch((err) => {
+        console.log('Audio playback blocked:', err);
+      });
+    }
+
+    const events = new EventSource('/events');
+    events.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      if (data.type === 'follow') {
+        queue.push(data);
+        processQueue();
+      }
+    };
+
+    function processQueue() {
+      if (isShowing || queue.length === 0) return;
+      isShowing = true;
+
+      const current = queue.shift();
+      userEl.textContent = current.username;
+      playAlertSound();
+      box.classList.add('show');
+
+      setTimeout(() => {
+        box.classList.remove('show');
+        setTimeout(() => {
+          isShowing = false;
+          processQueue();
+        }, 450);
+      }, 4000);
+    }
+  </script>
+</body>
+</html>
