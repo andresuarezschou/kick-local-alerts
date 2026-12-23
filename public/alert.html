@@ -50,23 +50,48 @@
 </head>
 <body>
   <div id="alert-box">
-    <div class="label">New Follower</div>
+    <div class="label" id="alert-label">New Follower</div>
     <div class="username" id="alert-user"></div>
   </div>
 
   <script>
     const box = document.getElementById('alert-box');
+    const labelEl = document.getElementById('alert-label');
     const userEl = document.getElementById('alert-user');
     const queue = [];
     let isShowing = false;
 
-    const alertSound = new Audio('/follows.mp3');
-    alertSound.preload = 'auto';
-    alertSound.volume = 0.6; // 0.0 (mute) to 1.0 (full volume)
+    const LABELS = {
+      follow: 'New Follower',
+      sub: 'New Subscriber',
+      resub: 'Resubscription',
+      gift_sub: 'Gift Subscriptions',
+      kicks: 'KICKs Sent',
+    };
 
-    function playAlertSound() {
-      alertSound.currentTime = 0; // Reset so rapid follows replay cleanly
-      alertSound.play().catch((err) => {
+    // Change any of these to '/sub.mp3', '/gift.mp3', '/kicks.mp3' once those files exist in /public/
+    const SOUND_FILES = {
+      follow: '/follows.mp3',
+      sub: '/follows.mp3',
+      resub: '/follows.mp3',
+      gift_sub: '/follows.mp3',
+      kicks: '/follows.mp3',
+    };
+
+    function playAlertSound(type) {
+      const primarySrc = SOUND_FILES[type] || '/follows.mp3';
+      const audio = new Audio(primarySrc);
+      audio.volume = 0.6;
+
+      audio.addEventListener('error', () => {
+        if (primarySrc !== '/follows.mp3') {
+          const fallback = new Audio('/follows.mp3');
+          fallback.volume = 0.6;
+          fallback.play().catch((err) => console.log('Fallback audio blocked:', err));
+        }
+      }, { once: true });
+
+      audio.play().catch((err) => {
         console.log('Audio playback blocked:', err);
       });
     }
@@ -74,7 +99,7 @@
     const events = new EventSource('/events');
     events.onmessage = (e) => {
       const data = JSON.parse(e.data);
-      if (data.type === 'follow') {
+      if (LABELS[data.type]) {
         queue.push(data);
         processQueue();
       }
@@ -85,8 +110,10 @@
       isShowing = true;
 
       const current = queue.shift();
-      userEl.textContent = current.username;
-      playAlertSound();
+      labelEl.textContent = LABELS[current.type] || 'Alert';
+      userEl.textContent = current.text || current.username || 'Someone';
+
+      playAlertSound(current.type);
       box.classList.add('show');
 
       setTimeout(() => {

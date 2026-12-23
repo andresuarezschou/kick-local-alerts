@@ -1,5 +1,6 @@
 const express = require('express');
 const path = require('path');
+const crypto = require('crypto');
 
 const app = express();
 app.use(express.static(__dirname));
@@ -25,6 +26,7 @@ app.get('/events', (req, res) => {
 function broadcast(payload) {
   const data = `data: ${JSON.stringify(payload)}\n\n`;
   clients.forEach((client) => client.write(data));
+  return payload;
 }
 
 // 2. Public webhook endpoint that Kick posts to
@@ -38,9 +40,32 @@ app.post('/webhook', (req, res) => {
     seenMessageIds.add(messageId);
   }
 
+  const body = req.body || {};
+
   if (eventType === 'channel.followed') {
-    const username = req.body?.follower?.username || 'Someone';
+    const username = body.follower?.username || 'Someone';
     broadcast({ type: 'follow', username });
+  } else if (eventType === 'channel.subscription.new') {
+    const username = body.subscriber?.username || body.user?.username || 'Someone';
+    broadcast({ type: 'sub', username, text: `${username} subscribed!` });
+  } else if (eventType === 'channel.subscription.renewal') {
+    const username = body.subscriber?.username || body.user?.username || 'Someone';
+    const months = body.duration || body.months || body.streak;
+    const text = months ? `${username} resubscribed (${months} mo)!` : `${username} resubscribed!`;
+    broadcast({ type: 'resub', username, text });
+  } else if (eventType === 'channel.subscription.gifts') {
+    const gifter = body.gifter?.username || body.user?.username || 'Anonymous';
+    const count = body.qty || body.quantity || body.gift_count || 1;
+    broadcast({
+      type: 'gift_sub',
+      username: gifter,
+      text: `${gifter} gifted ${count} sub${count === 1 ? '' : 's'}!`,
+    });
+  } else if (eventType === 'kicks.gifted') {
+    const sender = body.sender?.username || body.gifter?.username || 'Someone';
+    const amount = body.gift?.amount || body.amount || body.kicks || '';
+    const text = amount ? `${sender} sent ${amount} KICKs!` : `${sender} sent KICKs!`;
+    broadcast({ type: 'kicks', username: sender, text });
   }
 
   res.sendStatus(200);
@@ -48,9 +73,31 @@ app.post('/webhook', (req, res) => {
 
 // 3. Manual test trigger: curl -X POST http://localhost:3000/test
 app.post('/test', (req, res) => {
+  const type = req.body?.type || 'follow';
   const username = req.body?.username || 'TestFollower';
+
+  if (type === 'sub') {
+    broadcast({ type: 'sub', username, text: `${username} subscribed!` });
+    return res.json({ ok: true, type, username });
+  }
+  if (type === 'resub') {
+    const months = req.body?.months || 3;
+    broadcast({ type: 'resub', username, text: `${username} resubscribed (${months} mo)!` });
+    return res.json({ ok: true, type, username, months });
+  }
+  if (type === 'gift_sub') {
+    const count = req.body?.count || 5;
+    broadcast({ type: 'gift_sub', username, text: `${username} gifted ${count} sub${count === 1 ? '' : 's'}!` });
+    return res.json({ ok: true, type, username, count });
+  }
+  if (type === 'kicks') {
+    const amount = req.body?.amount || 100;
+    broadcast({ type: 'kicks', username, text: `${username} sent ${amount} KICKs!` });
+    return res.json({ ok: true, type, username, amount });
+  }
+
   broadcast({ type: 'follow', username });
-  res.json({ ok: true, username });
+  res.json({ ok: true, type: 'follow', username });
 });
 
 // Serve alert overlay directly at /alert
@@ -58,13 +105,9 @@ app.get('/alert', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'alert.html'));
 });
 
-
-
-const crypto = require('crypto');
-
 const CLIENT_ID = '01MAF6H9E798F599ZBNPSM5MK6';
 const CLIENT_SECRET = '9478ba41cd974c936c5d263f798415b57ec903dd03bb636a181d4158a22def92';
-const REDIRECT_URI = 'https://arab-rejected-tub-learning.trycloudflare.com/callback';
+const REDIRECT_URI = 'https://deluxe-figures-facilitate-touch.trycloudflare.com/callback';
 
 // Simple in-memory PKCE verifier for the one-time login
 let codeVerifier = '';
@@ -92,7 +135,7 @@ app.get('/auth', (req, res) => {
   res.redirect(`https://id.kick.com/oauth/authorize?${params.toString()}`);
 });
 
-// Step B: Kick redirects back here -> exchange code for token -> subscribe to follows
+// Step B: Kick redirects back here -> exchange code for token -> subscribe to events
 app.get('/callback', async (req, res) => {
   const { code } = req.query;
   if (!code) return res.status(400).send('Missing ?code=');
@@ -126,7 +169,15 @@ app.get('/callback', async (req, res) => {
     const userData = await userRes.json();
     const broadcasterUserId = userData?.data?.[0]?.user_id;
 
-    // 3. Subscribe to channel.followed events
+    // 3. Subscribe to events
+    const eventsToSubscribe = [
+      { name: 'channel.followed', version: 1 },
+      { name: 'channel.subscription.new', version: 1 },
+      { name: 'channel.subscription.renewal', version: 1 },
+      { name: 'channel.subscription.gifts', version: 1 },
+      { name: 'kicks.gifted', version: 1 },
+    ];
+
     const subRes = await fetch('https://api.kick.com/public/v1/events/subscriptions', {
       method: 'POST',
       headers: {
@@ -135,7 +186,7 @@ app.get('/callback', async (req, res) => {
       },
       body: JSON.stringify({
         broadcaster_user_id: broadcasterUserId,
-        events: [{ name: 'channel.followed', version: 1 }],
+        events: eventsToSubscribe,
         method: 'webhook',
       }),
     });
@@ -148,7 +199,6 @@ app.get('/callback', async (req, res) => {
     res.status(500).send('Error completing OAuth/subscription');
   }
 });
-
 
 app.listen(3000, () => {
   console.log('Local alert server running at http://localhost:3000/alert');
